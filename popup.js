@@ -545,6 +545,59 @@ async function addToTracked() {
   }
 }
 
+// ============================================================= copy usernames
+// The usernames for the currently active tab, after the active filter, NOT
+// capped at the 500 rows we draw — so Copy grabs the whole list.
+function resultTabUsers() {
+  if (!R) return [];
+  const term = $('filterInput').value.trim();
+  let arr = [];
+  if (R.tab === 'recent') arr = R.followers;
+  else if (R.tab === 'recentg') arr = R.following;
+  else if (R.tab === 'nonfollowers') arr = R.nonFollowers;
+  else if (R.tab === 'fans') arr = R.fans;
+  else if (R.tab === 'mutuals') arr = R.mutuals;
+  return applyFilter(arr || [], term);
+}
+function detailTabUsers() {
+  if (!D) return [];
+  const d = D.data;
+  const term = $('detailFilter').value.trim();
+  if (D.tab === 'chrono') { const c = buildChrono(d.followers, d.firstSeen); return applyFilter(c.withDate.concat(c.baseline), term); }
+  if (D.tab === 'chrono_g') { const c = buildChrono(d.following, d.firstSeenFollowing); return applyFilter(c.withDate.concat(c.baseline), term); }
+  if (D.tab === 'dnon') { const s = computeSetsLocal(d.followers, d.following); return applyFilter(s.nonFollowers, term); }
+  if (D.tab === 'changes') {
+    const seen = new Set(); const out = [];
+    for (const evt of (d.history || [])) {
+      for (const k of ['lostFollowers', 'possibleBlocks', 'gainedFollowers', 'iUnfollowed', 'iFollowed']) {
+        for (const u of (evt[k] || [])) { if (u && u.i && !seen.has(u.i)) { seen.add(u.i); out.push(u); } }
+      }
+    }
+    return applyFilter(out, term);
+  }
+  return [];
+}
+async function copyUsernames(users) {
+  const names = (users || []).map((u) => u.u).filter(Boolean);
+  if (!names.length) { toast('Nothing to copy in this tab.'); return; }
+  const text = names.join('\n');
+  try {
+    await navigator.clipboard.writeText(text);
+    toast('Copied ' + names.length + ' username' + (names.length === 1 ? '' : 's') + '.', 'ok');
+    return;
+  } catch (_) { /* fall through to legacy path */ }
+  const ta = document.createElement('textarea');
+  ta.value = text;
+  ta.style.position = 'fixed';
+  ta.style.opacity = '0';
+  document.body.appendChild(ta);
+  ta.focus(); ta.select();
+  let ok = false;
+  try { ok = document.execCommand('copy'); } catch (_) {}
+  document.body.removeChild(ta);
+  toast(ok ? ('Copied ' + names.length + ' usernames.') : 'Could not copy (clipboard blocked).', ok ? 'ok' : 'err');
+}
+
 // ============================================================= errors
 function handleJobError(e) {
   const code = e && e.code;
@@ -602,6 +655,7 @@ function init() {
   $('resultsBack').onclick = () => { show('homeView'); refreshHome(); };
   document.querySelectorAll('#resultTabs .tab').forEach((b) => b.onclick = () => { R.tab = b.dataset.tab; $('filterInput').value = ''; renderResults(); });
   $('filterInput').addEventListener('input', () => { if (R) renderResults(); });
+  $('copyResult').onclick = () => copyUsernames(resultTabUsers());
   // "Add to tracked" button injected into results toolbar area via profile card action
   const trackBtn = document.createElement('div');
   trackBtn.className = 'track-cta';
@@ -616,6 +670,7 @@ function init() {
   $('detailBack').onclick = () => { show('homeView'); refreshHome(); };
   document.querySelectorAll('#detailTabs .tab').forEach((btn) => btn.onclick = () => { D.tab = btn.dataset.tab; $('detailFilter').value = ''; renderDetail(); });
   $('detailFilter').addEventListener('input', () => { if (D) renderDetail(); });
+  $('copyDetail').onclick = () => copyUsernames(detailTabUsers());
   $('syncBtn').onclick = doSync;
   $('untrackBtn').onclick = async () => {
     if (!D || BUSY) return;

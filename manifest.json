@@ -3,7 +3,7 @@
   "name": "Follower Radar for Instagram",
   "version": "1.0.0",
   "description": "See who doesn't follow you back, track unfollowers over time, and view your newest followers in order. Uses your own logged-in session. All data stays in your browser.",
-  "permissions": ["storage", "unlimitedStorage", "cookies", "scripting", "tabs"],
+  "permissions": ["storage", "unlimitedStorage", "cookies", "scripting", "tabs", "clipboardWrite"],
   "host_permissions": [
     "https://www.instagram.com/*",
     "https://i.instagram.com/*"

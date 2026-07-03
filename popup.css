@@ -304,6 +304,20 @@ button.ghost.danger { color: var(--red); }
   outline: none;
 }
 .filter:focus { border-color: var(--accent); }
+.copy-btn {
+  flex-shrink: 0;
+  background: var(--bg-elev2);
+  color: var(--text-dim);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  padding: 7px 11px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.copy-btn:hover { color: var(--text); border-color: #3a4453; }
+.copy-btn:active { transform: scale(0.96); }
 .list-note { color: var(--text-faint); font-size: 10.5px; white-space: nowrap; }
 
 /* ---------- user list ---------- */
