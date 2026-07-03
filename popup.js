@@ -108,7 +108,9 @@ function stopProgress() {
   $('progressWrap').classList.add('hidden');
 }
 function renderProgress(m, knownTotal) {
-  const phaseLabel = m.phase === 'following' ? 'Reading who they follow' : 'Reading followers';
+  const phaseLabel = m.phase === 'following' ? 'Reading who they follow'
+    : m.phase === 'checking' ? 'Checking who follows back'
+    : 'Reading followers';
   if (m.wait != null) {
     $('progressLabel').textContent = 'Instagram rate-limit — pausing';
     $('progressDetail').textContent = 'Resuming in ' + m.wait + 's (this is normal on big accounts).';
@@ -221,21 +223,25 @@ async function doSearch() {
   if (session.ok && !session.loggedIn) { toast('Log into instagram.com first.', 'err'); return; }
 
   startProgress('Looking up @' + uname.replace(/^@/, '') + '…');
-  let known = null;
   try {
-    const data = await job('recent', { username: uname, depth: 3 }, (m) => renderProgress(m, known));
-    known = data.profile.followerCount;
+    const data = await job('scan', { username: uname }, (m) => renderProgress(m, null));
     R = {
       profile: data.profile,
-      followers: data.followers,
       following: data.following,
-      nonFollowers: null, fans: null, mutuals: null,
-      recentComplete: data.followersComplete,
-      recentFollowingComplete: data.followingComplete,
-      fullScanned: false,
-      tab: 'recent',
+      followingComplete: data.followingComplete,
+      nonFollowers: data.nonFollowers,   // set for your own account (via show_many); null otherwise
+      mutuals: data.mutuals,             // set for your own account; null otherwise
+      method: data.method,               // 'showmany' | 'need_followers'
+      followers: null,
+      followersComplete: null,
+      followersGot: null,
+      fans: null,
+      tab: 'nonfollowers',
     };
     stopProgress();
+    if (data.method === 'need_followers' && !data.profile.isSelf) {
+      toast("This isn't your account — open Followers/Not-following-back to read its list.", null);
+    }
     renderResults();
     show('resultsView');
   } catch (e) {
@@ -244,24 +250,25 @@ async function doSearch() {
   }
 }
 
-async function runFullScan() {
+// On-demand full read of the followers list (for Followers, Fans, and — on
+// accounts that aren't yours — the set-diff not-following-back).
+async function scanFollowers() {
   if (!R || BUSY) return;
-  startProgress('Full scan of @' + R.profile.username + '…');
-  let known = R.profile.followerCount;
+  startProgress('Reading followers of @' + R.profile.username + '…');
   try {
-    const data = await job('analyze', { username: R.profile.username }, (m) => renderProgress(m, known));
+    const data = await job('scanFollowers', { username: R.profile.username }, (m) => renderProgress(m, R.profile.followerCount));
     R.followers = data.followers;
-    R.following = data.following;
-    R.nonFollowers = data.nonFollowers;
-    R.fans = data.fans;
-    R.mutuals = data.mutuals;
-    R.fullScanned = true;
-    R.recentComplete = data.complete;
-    R.recentFollowingComplete = data.complete;
     R.followersComplete = data.followersComplete;
-    R.followingComplete = data.followingComplete;
-    R.got = data.got;
+    R.followersGot = data.got;
+    const gSet = new Set((R.following || []).map((x) => x.i));
+    R.fans = R.followers.filter((x) => !gSet.has(x.i));   // follow them, they don't follow back
+    if (R.method === 'need_followers') {
+      const fSet = new Set(R.followers.map((x) => x.i));
+      R.nonFollowers = (R.following || []).filter((x) => !fSet.has(x.i));
+      R.mutuals = (R.following || []).filter((x) => fSet.has(x.i));
+    }
     stopProgress();
+    if (!data.followersComplete) toast('Instagram returned only part of the followers list — Followers/Fans are partial.', 'err');
     renderResults();
   } catch (e) {
     stopProgress();
@@ -271,10 +278,23 @@ async function runFullScan() {
 
 function setTabCounts() {
   $('cntNon').textContent = R.nonFollowers ? R.nonFollowers.length : '';
-  $('cntFans').textContent = R.fans ? R.fans.length : '';
-  $('cntRecent').textContent = R.followers ? R.followers.length : '';
-  $('cntRecentG').textContent = R.following ? R.following.length : '';
   $('cntMutual').textContent = R.mutuals ? R.mutuals.length : '';
+  $('cntFollowing').textContent = R.following ? R.following.length : '';
+  $('cntFollowers').textContent = R.followers ? R.followers.length : '';
+  $('cntFans').textContent = R.fans ? R.fans.length : '';
+}
+
+function followersPrompt(list, note, msg) {
+  note.textContent = '';
+  const box = document.createElement('div');
+  box.className = 'empty';
+  box.innerHTML = msg +
+    (R.profile.followerCount > 20000 ? '<br><b>Heads up:</b> ~' + fmtCount(R.profile.followerCount) + ' followers, so this is slow and may not finish in one go.' : '');
+  const btn = document.createElement('button');
+  btn.className = 'primary'; btn.style.marginTop = '10px'; btn.textContent = 'Scan followers';
+  btn.onclick = scanFollowers;
+  box.appendChild(btn);
+  list.appendChild(box);
 }
 
 function renderResults() {
@@ -285,68 +305,48 @@ function renderResults() {
   const list = $('resultList');
   const note = $('listNote');
   const term = $('filterInput').value.trim();
+  list.innerHTML = '';
 
-  if (R.tab === 'recent') {
-    note.textContent = (R.recentComplete && R.fullScanned) ? 'newest first' : 'newest first · fast view';
-    renderList(list, applyFilter(R.followers || [], term), () => ({}), 'No followers found.');
+  // Following list: always available straight from the scan (Instagram's order).
+  if (R.tab === 'following') {
+    note.textContent = (R.profile.isSelf ? 'you follow' : '@' + R.profile.username + ' follows') + " · Instagram's order";
+    renderList(list, applyFilter(R.following || [], term), () => ({}), 'Not following anyone visible.');
     return;
   }
 
-  if (R.tab === 'recentg') {
-    note.textContent = (R.recentFollowingComplete && R.fullScanned) ? 'most recently followed' : 'most recently followed · fast view';
-    renderList(list, applyFilter(R.following || [], term), () => ({}), 'Not following anyone (visible).');
+  // Not-following-back / Mutuals: instant for YOUR account (show_many). For other
+  // accounts they need a followers read first.
+  if (R.tab === 'nonfollowers' || R.tab === 'mutuals') {
+    if (R.nonFollowers == null || R.mutuals == null) {
+      followersPrompt(list, note, "This isn't your account, so I need to read its full followers list to work out who follows back.");
+      return;
+    }
+    if (R.tab === 'nonfollowers') {
+      note.textContent = "you follow them, they don't follow back";
+      renderList(list, applyFilter(R.nonFollowers, term), () => ({}), 'Everyone here follows back. 🎉');
+    } else {
+      note.textContent = 'you both follow each other';
+      renderList(list, applyFilter(R.mutuals, term), () => ({}), 'No mutuals.');
+    }
     return;
   }
 
-  // other tabs need a full scan
-  if (!R.fullScanned) {
-    list.innerHTML = '';
-    const box = document.createElement('div');
-    box.className = 'empty';
-    box.innerHTML = 'This view needs a full scan of every follower and following.<br>' +
-      (R.profile.followerCount > 20000
-        ? '<b>Heads up:</b> ~' + fmtCount(R.profile.followerCount) + ' followers will take a while and must run with this popup open.<br>'
-        : '');
-    const btn = document.createElement('button');
-    btn.className = 'primary';
-    btn.style.marginTop = '10px';
-    btn.textContent = 'Run full scan';
-    btn.onclick = runFullScan;
-    box.appendChild(btn);
-    list.appendChild(box);
-    note.textContent = '';
+  // Followers list and Fans need the (potentially large) followers read.
+  if (R.tab === 'followers' || R.tab === 'fans') {
+    if (R.followers == null) {
+      followersPrompt(list, note, 'Reading the full followers list is the slow part.');
+      return;
+    }
+    const partial = R.followersComplete ? '' : 'partial · ';
+    if (R.tab === 'followers') {
+      note.textContent = partial + "Instagram's order (not by date)";
+      renderList(list, applyFilter(R.followers, term), () => ({}), 'No followers found.');
+    } else {
+      note.textContent = partial + "follow you, you don't follow back";
+      renderList(list, applyFilter(R.fans || [], term), () => ({}), 'No one-way fans.');
+    }
     return;
   }
-
-  // These three are set-math over BOTH lists, so they are only trustworthy when
-  // both crawls fully completed. A short followers crawl would flag real mutuals
-  // as "not following back" — refuse to show a wrong list.
-  if (!R.followersComplete || !R.followingComplete) {
-    list.innerHTML = '';
-    note.textContent = '';
-    const box = document.createElement('div');
-    box.className = 'empty';
-    const got = R.got || {};
-    box.innerHTML = 'This list needs a <b>complete</b> read of both lists, but Instagram ' +
-      'returned only part of them' +
-      (R.profile.followerCount != null
-        ? ' (' + (got.followers || 0).toLocaleString() + ' of ~' + fmtCount(R.profile.followerCount) + ' followers)'
-        : '') +
-      '.<br>Showing it now would wrongly flag people who do follow you back. ' +
-      'Raise the delay in Settings and run the scan again.';
-    const btn = document.createElement('button');
-    btn.className = 'primary'; btn.style.marginTop = '10px'; btn.textContent = 'Re-run full scan';
-    btn.onclick = runFullScan;
-    box.appendChild(btn);
-    list.appendChild(box);
-    return;
-  }
-
-  let users = [], empty = 'Nothing here.';
-  if (R.tab === 'nonfollowers') { users = R.nonFollowers; empty = 'Everyone you follow follows you back. 🎉'; note.textContent = "you follow them, they don't follow back"; }
-  else if (R.tab === 'fans') { users = R.fans; empty = 'No one-way fans.'; note.textContent = "follow you, you don't follow back"; }
-  else if (R.tab === 'mutuals') { users = R.mutuals; empty = 'No mutuals.'; note.textContent = 'you both follow each other'; }
-  renderList(list, applyFilter(users || [], term), () => ({}), empty);
 }
 
 // ============================================================= TRACKED
@@ -457,14 +457,25 @@ function renderDetail() {
     const fsMap = isFollowing ? d.firstSeenFollowing : d.firstSeen;
     const emptyMsg = isFollowing ? 'Not following anyone stored.' : 'No followers stored.';
     const { withDate, baseline } = buildChrono(listData, fsMap);
-    note.textContent = withDate.length ? withDate.length + ' with exact dates' : 'Instagram order (newest first)';
+    note.textContent = withDate.length
+      ? withDate.length + ' dated since tracking'
+      : "Instagram's order (not by date)";
     const filtered = applyFilter(withDate.concat(baseline), term);
     if (!filtered.length) { const e = document.createElement('div'); e.className = 'empty'; e.textContent = emptyMsg; list.appendChild(e); return; }
-    const info = document.createElement('div'); info.className = 'day-sep';
-    info.textContent = 'Newest first';
-    list.appendChild(info);
+    if (withDate.length) {
+      const info = document.createElement('div'); info.className = 'day-sep';
+      info.textContent = 'Since you started tracking (exact dates)';
+      list.appendChild(info);
+    }
+    let sepDrawn = !withDate.length;
     for (const u of filtered.slice(0, RENDER_CAP)) {
-      const when = u._t ? 'followed ' + timeAgo(u._t) : 'before tracking';
+      if (!sepDrawn && !u._t) {
+        const s = document.createElement('div'); s.className = 'day-sep';
+        s.textContent = "Already there when tracking began · Instagram's order";
+        list.appendChild(s);
+        sepDrawn = true;
+      }
+      const when = u._t ? 'followed ' + timeAgo(u._t) : '';
       list.appendChild(userRow(u, { when }));
     }
     if (filtered.length > RENDER_CAP) { const m = document.createElement('div'); m.className = 'empty'; m.textContent = 'Showing first ' + RENDER_CAP + ' of ' + filtered.length.toLocaleString() + '.'; list.appendChild(m); }
@@ -472,6 +483,16 @@ function renderDetail() {
   }
 
   if (D.tab === 'dnon') {
+    // This is set-diff over the STORED followers snapshot. If that baseline was
+    // built from an incomplete crawl, it would falsely flag mutuals — guard it.
+    if (d.complete === false) {
+      $('dCntNon').textContent = '';
+      note.textContent = '';
+      const e = document.createElement('div'); e.className = 'empty';
+      e.innerHTML = 'The stored follower list for this account is incomplete, so "not following back" can\'t be trusted here.<br>Press <b>Sync now</b> to rebuild it from a full read.';
+      list.appendChild(e);
+      return;
+    }
     const sets = computeSetsLocal(d.followers, d.following);
     $('dCntNon').textContent = sets.nonFollowers.length;
     note.textContent = "you follow them, they don't follow back";
@@ -552,11 +573,11 @@ function resultTabUsers() {
   if (!R) return [];
   const term = $('filterInput').value.trim();
   let arr = [];
-  if (R.tab === 'recent') arr = R.followers;
-  else if (R.tab === 'recentg') arr = R.following;
-  else if (R.tab === 'nonfollowers') arr = R.nonFollowers;
-  else if (R.tab === 'fans') arr = R.fans;
+  if (R.tab === 'nonfollowers') arr = R.nonFollowers;
   else if (R.tab === 'mutuals') arr = R.mutuals;
+  else if (R.tab === 'following') arr = R.following;
+  else if (R.tab === 'followers') arr = R.followers;
+  else if (R.tab === 'fans') arr = R.fans;
   return applyFilter(arr || [], term);
 }
 function detailTabUsers() {

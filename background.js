@@ -48,6 +48,12 @@ async function getSelfId() { return getCookie('ds_user_id'); }
 async function isLoggedIn() { return !!(await getCookie('sessionid')); } // chrome.cookies can read httpOnly
 
 // ---------- fetch layer (page-context primary, SW fallback) ----------
+// Instagram issues an x-ig-set-www-claim header on the first api/v1 response and
+// expects it echoed back as x-ig-www-claim on every later request. Without it,
+// the SECOND request in a session (e.g. the followers crawl after the following
+// crawl) can come back empty/400. We capture and re-send it.
+let wwwClaim = '0';
+
 async function findIgTab() {
   try {
     const tabs = await chrome.tabs.query({ url: 'https://www.instagram.com/*' });
@@ -57,28 +63,33 @@ async function findIgTab() {
 }
 
 // Runs a same-origin fetch inside the instagram.com page (MAIN world).
-async function pageFetch(tabId, url) {
+async function pageFetch(tabId, url, opts) {
+  opts = opts || {};
   let injRes;
   try {
     injRes = await chrome.scripting.executeScript({
       target: { tabId },
       world: 'MAIN',
-      args: [url, APP_ID],
-      func: async (u, appId) => {
+      args: [url, APP_ID, wwwClaim, opts.method || 'GET', opts.body != null ? opts.body : null],
+      func: async (u, appId, claim, method, body) => {
         try {
           const m = document.cookie.match(/csrftoken=([^;]+)/);
+          const headers = {
+            'x-ig-app-id': appId,
+            'x-csrftoken': m ? m[1] : '',
+            'x-ig-www-claim': claim || '0',
+            'x-requested-with': 'XMLHttpRequest',
+            'accept': 'application/json',
+          };
+          if (body != null) headers['content-type'] = 'application/x-www-form-urlencoded';
           const res = await fetch(u, {
-            method: 'GET',
+            method: method || 'GET',
             credentials: 'include',
-            headers: {
-              'x-ig-app-id': appId,
-              'x-csrftoken': m ? m[1] : '',
-              'x-requested-with': 'XMLHttpRequest',
-              'accept': 'application/json',
-            },
+            headers,
+            body: body != null ? body : undefined,
           });
-          const body = await res.text();
-          return { ok: true, status: res.status, body };
+          const text = await res.text();
+          return { ok: true, status: res.status, body: text, claim: res.headers.get('x-ig-set-www-claim') };
         } catch (e) {
           return { ok: false, error: String((e && e.message) || e) };
         }
@@ -90,23 +101,31 @@ async function pageFetch(tabId, url) {
   const r = injRes && injRes[0] && injRes[0].result;
   if (!r) throw errWith('INJECT_FAIL', 'No response from the Instagram tab.');
   if (!r.ok) throw errWith('PAGE_FETCH_FAIL', r.error || 'Page fetch failed.');
+  if (r.claim) wwwClaim = r.claim;
   return r;
 }
 
 // Service-worker direct fetch (fallback; may drop SameSite cookies on some builds).
-async function swFetch(url) {
+async function swFetch(url, opts) {
+  opts = opts || {};
   const csrf = await getCsrf();
+  const headers = {
+    'x-ig-app-id': APP_ID,
+    'x-csrftoken': csrf,
+    'x-ig-www-claim': wwwClaim || '0',
+    'x-requested-with': 'XMLHttpRequest',
+    'accept': 'application/json',
+  };
+  if (opts.body != null) headers['content-type'] = 'application/x-www-form-urlencoded';
   const res = await fetch(url, {
-    method: 'GET',
+    method: opts.method || 'GET',
     credentials: 'include',
-    headers: {
-      'x-ig-app-id': APP_ID,
-      'x-csrftoken': csrf,
-      'x-requested-with': 'XMLHttpRequest',
-      'accept': 'application/json',
-    },
+    headers,
+    body: opts.body != null ? opts.body : undefined,
   });
   const body = await res.text();
+  const claim = res.headers.get('x-ig-set-www-claim');
+  if (claim) wwwClaim = claim;
   return { ok: true, status: res.status, body };
 }
 
@@ -132,22 +151,24 @@ function parseResp(resp, hadTab) {
   return json;
 }
 
-// Unified GET returning parsed JSON.
-async function igGet(path) {
+// Unified request returning parsed JSON (page-context primary, SW fallback).
+async function igReq(path, opts) {
   const url = IG + path;
   const tab = await findIgTab();
   let resp;
   if (tab) {
-    try { resp = await pageFetch(tab.id, url); }
+    try { resp = await pageFetch(tab.id, url, opts); }
     catch (e) {
       if (e.code === 'RATE_LIMIT' || e.code === 'AUTH') throw e;
-      try { resp = await swFetch(url); } catch (_) { throw e; }
+      try { resp = await swFetch(url, opts); } catch (_) { throw e; }
     }
   } else {
-    resp = await swFetch(url);
+    resp = await swFetch(url, opts);
   }
   return parseResp(resp, !!tab);
 }
+async function igGet(path) { return igReq(path, { method: 'GET' }); }
+async function igPost(path, body) { return igReq(path, { method: 'POST', body }); }
 
 // ---------- profile ----------
 async function lookupProfile(username) {
@@ -179,8 +200,12 @@ async function lookupProfile(username) {
 // completeness guard downstream ensures an aborted/partial crawl is never
 // mistaken for real follower changes.
 function normUser(u) {
+  // IG user ids are ~19-digit numbers; JSON.parse ROUNDS `pk` above
+  // Number.MAX_SAFE_INTEGER, so String(u.pk) is corrupt. Only pk_id / strong_id__
+  // are emitted as strings and survive parsing. Never key on pk.
+  const id = u.pk_id || u.strong_id__ || (typeof u.pk === 'string' ? u.pk : '');
   return {
-    i: String(u.pk_id || u.pk),
+    i: String(id || ''),
     u: u.username || '',
     n: u.full_name || '',
     v: !!u.is_verified,
@@ -205,6 +230,10 @@ const MAX_RATE_RETRIES = 6;      // consecutive 429 backoffs before giving up
 const MAX_NO_PROGRESS = 5;       // consecutive pages that add zero new users
 const HARD_PAGE_CAP = 6000;      // absolute safety ceiling (~300k at count=50)
 
+function newRankToken() {
+  try { return crypto.randomUUID(); } catch (_) { return 'r' + Date.now() + '-' + Math.floor(Math.random() * 1e9); }
+}
+
 async function crawlList(userId, kind, opts) {
   const users = [];
   const seen = new Set();
@@ -214,16 +243,17 @@ async function crawlList(userId, kind, opts) {
   let rateRetries = 0;
   let noProgress = 0;
   const pageCap = Math.min(opts.maxPages || HARD_PAGE_CAP, HARD_PAGE_CAP);
+  const rankToken = newRankToken();
 
   while (true) {
     if (opts.shouldAbort && opts.shouldAbort()) throw errWith('ABORTED', 'Cancelled.');
     const size = jitter(opts.pageSize, 10);
-    // NOTE: we deliberately DO NOT send search_surface=follow_list_page. That
-    // parameter makes Instagram return the engagement-RANKED order (most-
-    // interacted first), not chronological. Omitting it returns closer to
-    // newest-first. Ordering is still only a heuristic — true chronology comes
-    // from snapshot+diff over time.
-    const qs = new URLSearchParams({ count: String(size) });
+    // Match genuine web traffic: the real followers/following modal always sends
+    // search_surface=follow_list_page. It is NOT a sort toggle (the list is
+    // engagement-ranked either way, never guaranteed chronological), and removing
+    // it can break the request. rank_token keeps the ranked page order stable
+    // across pagination. True "newest" comes only from snapshot+diff over time.
+    const qs = new URLSearchParams({ count: String(size), search_surface: 'follow_list_page', rank_token: rankToken });
     if (maxId) qs.set('max_id', maxId);
 
     let j;
@@ -283,6 +313,46 @@ function computeSets(followers, following) {
     fans: followers.filter((x) => !gSet.has(x.i)),         // follow you, you don't follow back
     mutuals: following.filter((x) => fSet.has(x.i)),
   };
+}
+
+// Batch-check follow-back status of many accounts relative to the logged-in
+// viewer, via friendships/show_many. This is how "not following back" is
+// computed WITHOUT crawling the (possibly huge) followers list — we only need
+// the small following list plus each account's followed_by flag.
+// NOTE: statuses are relative to the VIEWER, so this is only valid for the
+// viewer's OWN account.
+async function checkFollowBack(ids, opts) {
+  opts = opts || {};
+  const CHUNK = 100;
+  const map = {};
+  const csrf = await getCsrf();
+  let backoff = 60000;
+  let rateRetries = 0;
+  for (let k = 0; k < ids.length;) {
+    if (opts.shouldAbort && opts.shouldAbort()) throw errWith('ABORTED', 'Cancelled.');
+    const chunk = ids.slice(k, k + CHUNK);
+    const body = 'user_ids=' + chunk.join(',') + '&_csrftoken=' + encodeURIComponent(csrf);
+    let j;
+    try {
+      j = await igPost('/api/v1/friendships/show_many/', body);
+      rateRetries = 0;
+    } catch (e) {
+      if (e.code === 'RATE_LIMIT') {
+        if (++rateRetries > MAX_RATE_RETRIES) throw e; // give up -> caller falls back
+        if (opts.onWait) opts.onWait(Math.ceil(backoff / 1000));
+        await backoffWait(backoff, opts.onWait, opts.shouldAbort);
+        backoff = Math.min(backoff * 2, 15 * 60000);
+        continue; // retry same chunk
+      }
+      throw e;
+    }
+    const statuses = (j && j.friendship_statuses) || {};
+    Object.assign(map, statuses);
+    k += CHUNK;
+    if (opts.onPage) opts.onPage(Object.keys(map).length);
+    if (k < ids.length) await sleep(jitter(opts.pageDelayMs || 1500, 700));
+  }
+  return map;
 }
 
 function diffSnapshots(prevF, curF, prevG, curG) {
@@ -413,47 +483,63 @@ async function fullCrawl(profile, port, ctx, settings) {
 async function runJob(msg, port, ctx) {
   const settings = await getSettings();
 
-  if (msg.action === 'recent') {
+  // SCAN: crawl the (small) following list, and for your OWN account batch-check
+  // follow-back status via show_many. This gives an accurate "not following back"
+  // WITHOUT crawling the (possibly huge) followers list — which is what used to
+  // throttle to empty and falsely flag everyone.
+  if (msg.action === 'scan') {
     const profile = await lookupProfile(msg.username);
     if (!profile.canFetch) throw errWith('PRIVATE', 'This is a private account you do not follow, so its lists are hidden.');
-    const depth = Math.max(1, msg.depth || settings.recentDepth);
-    const common = {
-      pageSize: settings.pageSize,
-      pageDelayMs: settings.pageDelayMs,
-      maxPages: depth,
+
+    post(port, { t: 'progress', phase: 'following', count: 0, total: profile.followingCount });
+    const gRes = await crawlList(profile.id, 'following', {
+      pageSize: settings.pageSize, pageDelayMs: settings.pageDelayMs,
       shouldAbort: () => ctx.aborted,
-    };
-    // newest followers (fast: first `depth` pages, newest-first)
-    post(port, { t: 'progress', phase: 'followers', count: 0 });
-    const fRes = await crawlList(profile.id, 'followers', Object.assign({}, common, {
-      onWait: (s) => post(port, { t: 'progress', phase: 'followers', wait: s }),
-      onPage: (c) => post(port, { t: 'progress', phase: 'followers', count: c }),
-    }));
-    // newest following (most recently followed accounts)
-    post(port, { t: 'progress', phase: 'following', count: 0 });
-    const gRes = await crawlList(profile.id, 'following', Object.assign({}, common, {
       onWait: (s) => post(port, { t: 'progress', phase: 'following', wait: s }),
-      onPage: (c) => post(port, { t: 'progress', phase: 'following', count: c }),
-    }));
-    return {
-      kind: 'recent', profile,
-      followers: fRes.users, following: gRes.users,
-      followersComplete: fRes.complete, followingComplete: gRes.complete,
-    };
+      onPage: (c) => post(port, { t: 'progress', phase: 'following', count: c, total: profile.followingCount }),
+    });
+    const following = gRes.users;
+    const followingComplete = gRes.complete && countComplete(following.length, profile.followingCount);
+
+    let nonFollowers = null, mutuals = null, method = 'need_followers';
+    if (profile.isSelf && followingComplete && following.length) {
+      try {
+        post(port, { t: 'progress', phase: 'checking', count: 0, total: following.length });
+        const statusMap = await checkFollowBack(following.map((u) => u.i), {
+          pageDelayMs: settings.pageDelayMs,
+          shouldAbort: () => ctx.aborted,
+          onWait: (s) => post(port, { t: 'progress', phase: 'checking', wait: s }),
+          onPage: (c) => post(port, { t: 'progress', phase: 'checking', count: c, total: following.length }),
+        });
+        nonFollowers = following.filter((u) => statusMap[u.i] && statusMap[u.i].followed_by === false);
+        mutuals = following.filter((u) => statusMap[u.i] && statusMap[u.i].followed_by === true);
+        method = 'showmany';
+      } catch (e) {
+        if (e.code === 'ABORTED') throw e;
+        // show_many unavailable (endpoint change / throttle) -> let the user fall
+        // back to a full followers read for the set-diff instead of failing.
+        nonFollowers = null; mutuals = null; method = 'need_followers';
+      }
+    }
+    return { kind: 'scan', profile, following, followingComplete, nonFollowers, mutuals, method };
   }
 
-  if (msg.action === 'analyze') {
+  // SCAN FOLLOWERS: on-demand full crawl of the followers list (needed for the
+  // Followers list, Fans, and — for accounts that are not your own — the set-diff
+  // version of not-following-back). Can be slow / incomplete on big accounts.
+  if (msg.action === 'scanFollowers') {
     const profile = await lookupProfile(msg.username);
     if (!profile.canFetch) throw errWith('PRIVATE', 'This is a private account you do not follow, so its lists are hidden.');
-    const cr = await fullCrawl(profile, port, ctx, settings);
-    const sets = computeSets(cr.followers, cr.following);
-    return {
-      kind: 'analyze', profile,
-      followers: cr.followers, following: cr.following,
-      complete: cr.complete, followersComplete: cr.followersComplete, followingComplete: cr.followingComplete,
-      got: { followers: cr.followers.length, following: cr.following.length },
-      ...sets,
-    };
+    post(port, { t: 'progress', phase: 'followers', count: 0, total: profile.followerCount });
+    const fRes = await crawlList(profile.id, 'followers', {
+      pageSize: settings.pageSize, pageDelayMs: settings.pageDelayMs,
+      shouldAbort: () => ctx.aborted,
+      onWait: (s) => post(port, { t: 'progress', phase: 'followers', wait: s }),
+      onPage: (c) => post(port, { t: 'progress', phase: 'followers', count: c, total: profile.followerCount }),
+    });
+    const followers = fRes.users;
+    const followersComplete = fRes.complete && countComplete(followers.length, profile.followerCount);
+    return { kind: 'scanFollowers', profile, followers, followersComplete, got: followers.length };
   }
 
   if (msg.action === 'track') {
@@ -461,7 +547,14 @@ async function runJob(msg, port, ctx) {
     if (!profile.canFetch) throw errWith('PRIVATE', 'This is a private account you do not follow, so its lists are hidden.');
     const prev = await getAccount(profile.id);
     const cr = await fullCrawl(profile, port, ctx, settings);
-    // never overwrite an existing full baseline with a truncated crawl (either list)
+    // Never persist a truncated crawl as a baseline — an incomplete followers
+    // list would later read as mass unfollows. This covers both overwriting an
+    // existing good baseline AND a first-ever track.
+    if (!cr.complete && (!prev || !prev.complete)) {
+      throw errWith('INCOMPLETE', 'Instagram only returned ' + cr.followers.length +
+        ' of ~' + (profile.followerCount || '?') + ' followers before throttling, so tracking was not started. ' +
+        'Raise the delay in Settings and try again (large accounts are hard to fully read).');
+    }
     if (prev && prev.complete && !cr.complete) {
       throw errWith('INCOMPLETE', 'Instagram cut the crawl short (' + cr.followers.length +
         ' of ~' + (profile.followerCount || '?') + ' followers). Your existing tracked data was kept. Raise the delay in Settings and try again.');
