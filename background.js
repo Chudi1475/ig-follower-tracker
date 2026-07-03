@@ -315,6 +315,15 @@ async function persistSnapshot(profile, followers, following, prev, complete, ne
   }
   for (const id of Object.keys(firstSeen)) if (!curIds.has(id)) delete firstSeen[id];
 
+  // symmetric first-seen tracking for the FOLLOWING list ("most recently followed")
+  const firstSeenFollowing = Object.assign({}, (prev && prev.firstSeenFollowing) || {});
+  const isFirstG = !prev || !prev.following;
+  const curGIds = new Set(following.map((x) => x.i));
+  for (const g of following) {
+    if (!(g.i in firstSeenFollowing)) firstSeenFollowing[g.i] = isFirstG ? 0 : now;
+  }
+  for (const id of Object.keys(firstSeenFollowing)) if (!curGIds.has(id)) delete firstSeenFollowing[id];
+
   let history = (prev && prev.history) || [];
   if (newEvent) history = [newEvent, ...history].slice(0, MAX_HISTORY);
 
@@ -326,6 +335,7 @@ async function persistSnapshot(profile, followers, following, prev, complete, ne
     followers,   // stored in Instagram's returned order (newest-ish first)
     following,
     firstSeen,
+    firstSeenFollowing,
     history,
   };
   await chrome.storage.local.set({ [acctKey(profile.id)]: data }); // single write
@@ -400,18 +410,31 @@ async function runJob(msg, port, ctx) {
 
   if (msg.action === 'recent') {
     const profile = await lookupProfile(msg.username);
-    if (!profile.canFetch) throw errWith('PRIVATE', 'This is a private account you do not follow, so its followers are hidden.');
-    post(port, { t: 'progress', phase: 'followers', count: 0 });
+    if (!profile.canFetch) throw errWith('PRIVATE', 'This is a private account you do not follow, so its lists are hidden.');
     const depth = Math.max(1, msg.depth || settings.recentDepth);
-    const res = await crawlList(profile.id, 'followers', {
+    const common = {
       pageSize: settings.pageSize,
       pageDelayMs: settings.pageDelayMs,
       maxPages: depth,
       shouldAbort: () => ctx.aborted,
+    };
+    // newest followers (fast: first `depth` pages, newest-first)
+    post(port, { t: 'progress', phase: 'followers', count: 0 });
+    const fRes = await crawlList(profile.id, 'followers', Object.assign({}, common, {
       onWait: (s) => post(port, { t: 'progress', phase: 'followers', wait: s }),
       onPage: (c) => post(port, { t: 'progress', phase: 'followers', count: c }),
-    });
-    return { kind: 'recent', profile, followers: res.users, complete: res.complete };
+    }));
+    // newest following (most recently followed accounts)
+    post(port, { t: 'progress', phase: 'following', count: 0 });
+    const gRes = await crawlList(profile.id, 'following', Object.assign({}, common, {
+      onWait: (s) => post(port, { t: 'progress', phase: 'following', wait: s }),
+      onPage: (c) => post(port, { t: 'progress', phase: 'following', count: c }),
+    }));
+    return {
+      kind: 'recent', profile,
+      followers: fRes.users, following: gRes.users,
+      followersComplete: fRes.complete, followingComplete: gRes.complete,
+    };
   }
 
   if (msg.action === 'analyze') {

@@ -228,8 +228,10 @@ async function doSearch() {
     R = {
       profile: data.profile,
       followers: data.followers,
-      following: null, nonFollowers: null, fans: null, mutuals: null,
-      recentComplete: data.complete,
+      following: data.following,
+      nonFollowers: null, fans: null, mutuals: null,
+      recentComplete: data.followersComplete,
+      recentFollowingComplete: data.followingComplete,
       fullScanned: false,
       tab: 'recent',
     };
@@ -255,6 +257,7 @@ async function runFullScan() {
     R.mutuals = data.mutuals;
     R.fullScanned = true;
     R.recentComplete = data.complete;
+    R.recentFollowingComplete = data.complete;
     stopProgress();
     if (!data.complete) toast('Instagram cut the crawl short (rate limit). Results are partial.', 'err');
     renderResults();
@@ -268,6 +271,7 @@ function setTabCounts() {
   $('cntNon').textContent = R.nonFollowers ? R.nonFollowers.length : '';
   $('cntFans').textContent = R.fans ? R.fans.length : '';
   $('cntRecent').textContent = R.followers ? R.followers.length : '';
+  $('cntRecentG').textContent = R.following ? R.following.length : '';
   $('cntMutual').textContent = R.mutuals ? R.mutuals.length : '';
 }
 
@@ -281,9 +285,14 @@ function renderResults() {
   const term = $('filterInput').value.trim();
 
   if (R.tab === 'recent') {
-    note.textContent = R.recentComplete ? '' : 'newest first (Instagram order)';
-    if (!R.recentComplete && !R.fullScanned) note.textContent = 'newest first · fast view';
-    renderList(list, applyFilter(R.followers || [], term), () => ({}));
+    note.textContent = (R.recentComplete && R.fullScanned) ? 'newest first' : 'newest first · fast view';
+    renderList(list, applyFilter(R.followers || [], term), () => ({}), 'No followers found.');
+    return;
+  }
+
+  if (R.tab === 'recentg') {
+    note.textContent = (R.recentFollowingComplete && R.fullScanned) ? 'most recently followed' : 'most recently followed · fast view';
+    renderList(list, applyFilter(R.following || [], term), () => ({}), 'Not following anyone (visible).');
     return;
   }
 
@@ -354,13 +363,13 @@ function statEl(n, label, cls) {
   return s;
 }
 
-function buildChronological(data) {
-  // stored followers are in Instagram's order (newest-ish first).
-  // Followers we caught arriving during tracking have a precise firstSeen>0.
-  const fs = data.firstSeen || {};
+function buildChrono(list, firstSeenMap) {
+  // stored lists are in Instagram's order (newest-ish first). Entries we caught
+  // arriving during tracking have a precise firstSeen>0 and sort to the top.
+  const fs = firstSeenMap || {};
   const withDate = [];
   const baseline = [];
-  for (const u of data.followers || []) {
+  for (const u of list || []) {
     const t = fs[u.i] || 0;
     if (t > 0) withDate.push(Object.assign({ _t: t }, u));
     else baseline.push(u);
@@ -416,13 +425,15 @@ function renderDetail() {
     return;
   }
 
-  if (D.tab === 'chrono') {
-    const { withDate, baseline } = buildChronological(d);
+  if (D.tab === 'chrono' || D.tab === 'chrono_g') {
+    const isFollowing = D.tab === 'chrono_g';
+    const listData = isFollowing ? d.following : d.followers;
+    const fsMap = isFollowing ? d.firstSeenFollowing : d.firstSeen;
+    const emptyMsg = isFollowing ? 'Not following anyone stored.' : 'No followers stored.';
+    const { withDate, baseline } = buildChrono(listData, fsMap);
     note.textContent = withDate.length ? withDate.length + ' with exact dates' : 'Instagram order (newest first)';
-    const all = withDate.concat(baseline);
-    const filtered = applyFilter(all, term);
-    if (!filtered.length) { const e = document.createElement('div'); e.className = 'empty'; e.textContent = 'No followers stored.'; list.appendChild(e); return; }
-    // header explaining precision
+    const filtered = applyFilter(withDate.concat(baseline), term);
+    if (!filtered.length) { const e = document.createElement('div'); e.className = 'empty'; e.textContent = emptyMsg; list.appendChild(e); return; }
     const info = document.createElement('div'); info.className = 'day-sep';
     info.textContent = 'Newest first';
     list.appendChild(info);

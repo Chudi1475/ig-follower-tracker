@@ -21,6 +21,10 @@ No third-party servers. No passwords. Nothing leaves your machine.
   followers newest-to-oldest. Followers you gain *after* you start tracking get
   an exact "followed you 2d ago" date; older ones fall back to Instagram's own
   newest-first ordering.
+- **Most recently followed, in order.** The same newest-to-oldest view for the
+  other direction: the accounts this person most recently started following.
+  Shows up instantly in search ("New following") and as a "Newest following" tab
+  on tracked accounts, with exact dates accruing the same way over time.
 
 ## Install (load unpacked)
 
