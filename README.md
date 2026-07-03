@@ -10,21 +10,23 @@ No third-party servers. No passwords. Nothing leaves your machine.
 
 ## What it does
 
-- **See who doesn't follow you back.** Search any username (yours or a public
-  account, or a private one you follow) and get the exact list of accounts they
-  follow that don't follow them back, plus one-way fans and mutuals.
+- **See who doesn't follow you back.** Search your own account and get the exact
+  list of people you follow who don't follow you back, plus mutuals. For your own
+  account this is fast and accurate: it reads your (small) following list and
+  batch-checks follow-back status directly, so it never has to crawl your entire
+  followers list. It also does fans (people who follow you that you don't follow
+  back) and the raw followers/following lists on demand.
 - **Track unfollowers over time.** Add an account to Tracked to snapshot its
   followers and following. Every time you Sync, it compares the fresh lists to
   the last snapshot and tells you who unfollowed, who you unfollowed, who's a
-  new follower, and who *might* have blocked or deactivated.
-- **Newest followers, in order.** A dedicated view lists the most recent
-  followers newest-to-oldest. Followers you gain *after* you start tracking get
-  an exact "followed you 2d ago" date; older ones fall back to Instagram's own
-  newest-first ordering.
-- **Most recently followed, in order.** The same newest-to-oldest view for the
-  other direction: the accounts this person most recently started following.
-  Shows up instantly in search ("New following") and as a "Newest following" tab
-  on tracked accounts, with exact dates accruing the same way over time.
+  new follower, and who *might* have blocked or deactivated. This is exact.
+- **Newest followers / newest following (from tracking).** Instagram does not
+  expose *when* anyone followed, and its list order is an engagement rank, not a
+  date order, so a one-shot fetch cannot be truly chronological. What *is* real:
+  once you're tracking, everyone who follows you (or that you follow) from that
+  point on is captured with an exact date and shown newest-first. People who were
+  already there before you started tracking can't be date-ordered, because that
+  date never existed in the API.
 
 ## Install (load unpacked)
 
@@ -52,8 +54,9 @@ from inside that tab, exactly like the real site does.
 2. Click the Follower Radar icon.
 3. Type a username and press **Search**. You'll get the profile and its newest
    followers instantly.
-4. Open the **Not following back** tab and press **Run full scan** to compute
-   non-followers, fans, and mutuals (this reads every follower and following).
+4. The **Not following back** and **Mutuals** tabs fill in automatically for
+   your own account. **Followers** and **Fans** need a full followers read, so
+   they show a **Scan followers** button (slow on big accounts).
 5. To start tracking unfollowers, search your own account and press
    **＋ Add to Tracked**.
 6. Later, open a tracked account and press **Sync now** to see what changed.
@@ -66,20 +69,19 @@ from inside that tab, exactly like the real site does.
 - It does not load remote images or call any server other than instagram.com.
 - Erase everything anytime from Settings → *Erase all extension data*.
 
-## The newest-followers feature, honestly
+## Ordering, honestly
 
-Instagram does not expose a "date followed" and does not offer a
-sort-by-date option on its internal API. Two things make the newest-followers
-view work:
+Instagram removed chronological follower order in 2021. The internal API returns
+lists in an *engagement/relevance rank* (accounts you interact with float to the
+top), not by date, and there is no parameter that flips it to newest-first on the
+web. It also never exposes *when* a follow happened. So a single fetch cannot show
+a true "recent followers" order, no matter what any tool claims.
 
-1. **Instagram's own list order.** The followers list comes back roughly
-   newest-first, especially on the first pages of your own account. That's the
-   fallback ordering, and it's a strong tendency but not a guarantee.
-2. **Snapshot diffing.** Once you're tracking an account, every sync detects
-   exactly who is new since last time and stamps them with a real date. Those
-   are shown first, with precise "followed you X ago" labels. The longer you
-   track, the more of your recent-followers list has exact dates instead of
-   estimated order.
+The only real chronology comes from **snapshot diffing over time**: once you're
+tracking an account, every sync detects exactly who is new since last time and
+stamps them with a real date. Those show up newest-first with exact "followed you
+X ago" labels. People who were already following before you started tracking are
+shown in Instagram's order and clearly labeled as such — they can't be dated.
 
 Unfollower detection never trusts list order — it's computed purely by diffing
 snapshots, so it's exact.
