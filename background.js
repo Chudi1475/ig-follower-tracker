@@ -218,7 +218,12 @@ async function crawlList(userId, kind, opts) {
   while (true) {
     if (opts.shouldAbort && opts.shouldAbort()) throw errWith('ABORTED', 'Cancelled.');
     const size = jitter(opts.pageSize, 10);
-    const qs = new URLSearchParams({ count: String(size), search_surface: 'follow_list_page' });
+    // NOTE: we deliberately DO NOT send search_surface=follow_list_page. That
+    // parameter makes Instagram return the engagement-RANKED order (most-
+    // interacted first), not chronological. Omitting it returns closer to
+    // newest-first. Ordering is still only a heuristic — true chronology comes
+    // from snapshot+diff over time.
+    const qs = new URLSearchParams({ count: String(size) });
     if (maxId) qs.set('max_id', maxId);
 
     let j;
