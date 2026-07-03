@@ -1,0 +1,115 @@
+# Follower Radar for Instagram
+
+A Chrome / Brave extension that shows who doesn't follow you back, tracks
+unfollowers over time, and lists your newest followers in order. It uses your
+own logged-in Instagram session. Everything it stores stays in your browser.
+
+No third-party servers. No passwords. Nothing leaves your machine.
+
+---
+
+## What it does
+
+- **See who doesn't follow you back.** Search any username (yours or a public
+  account, or a private one you follow) and get the exact list of accounts they
+  follow that don't follow them back, plus one-way fans and mutuals.
+- **Track unfollowers over time.** Add an account to Tracked to snapshot its
+  followers and following. Every time you Sync, it compares the fresh lists to
+  the last snapshot and tells you who unfollowed, who you unfollowed, who's a
+  new follower, and who *might* have blocked or deactivated.
+- **Newest followers, in order.** A dedicated view lists the most recent
+  followers newest-to-oldest. Followers you gain *after* you start tracking get
+  an exact "followed you 2d ago" date; older ones fall back to Instagram's own
+  newest-first ordering.
+
+## Install (load unpacked)
+
+This is not on the Chrome Web Store, so you load it as an unpacked extension.
+
+**Chrome**
+1. Go to `chrome://extensions`.
+2. Turn on **Developer mode** (top-right).
+3. Click **Load unpacked** and select this `ig-follower-tracker` folder.
+4. Pin the extension (puzzle icon → pin).
+
+**Brave**
+1. Go to `brave://extensions`.
+2. Turn on **Developer mode** (top-right).
+3. Click **Load unpacked** and select this folder.
+4. Pin it from the extensions menu.
+
+Then open **instagram.com in a tab and make sure you're logged in.** Keeping an
+Instagram tab open is what makes the extension reliable — it runs its requests
+from inside that tab, exactly like the real site does.
+
+## How to use
+
+1. Open **instagram.com**, logged in.
+2. Click the Follower Radar icon.
+3. Type a username and press **Search**. You'll get the profile and its newest
+   followers instantly.
+4. Open the **Not following back** tab and press **Run full scan** to compute
+   non-followers, fans, and mutuals (this reads every follower and following).
+5. To start tracking unfollowers, search your own account and press
+   **＋ Add to Tracked**.
+6. Later, open a tracked account and press **Sync now** to see what changed.
+
+## Privacy
+
+- All data lives in `chrome.storage.local`, on this device only.
+- The extension reads Instagram through your existing browser session. It never
+  sees or stores your password, and it never sends your data anywhere.
+- It does not load remote images or call any server other than instagram.com.
+- Erase everything anytime from Settings → *Erase all extension data*.
+
+## The newest-followers feature, honestly
+
+Instagram does not expose a "date followed" and does not offer a
+sort-by-date option on its internal API. Two things make the newest-followers
+view work:
+
+1. **Instagram's own list order.** The followers list comes back roughly
+   newest-first, especially on the first pages of your own account. That's the
+   fallback ordering, and it's a strong tendency but not a guarantee.
+2. **Snapshot diffing.** Once you're tracking an account, every sync detects
+   exactly who is new since last time and stamps them with a real date. Those
+   are shown first, with precise "followed you X ago" labels. The longer you
+   track, the more of your recent-followers list has exact dates instead of
+   estimated order.
+
+Unfollower detection never trusts list order — it's computed purely by diffing
+snapshots, so it's exact.
+
+## Rate limits and big accounts
+
+Instagram throttles rapid list reading. The extension paces itself
+(50 per page, a few seconds between pages, with jitter) and automatically backs
+off if Instagram asks it to wait. Still:
+
+- A full scan of a very large account (tens of thousands of followers) takes a
+  while and must run with the popup open. If you close the popup, the scan stops
+  and you start it again next time. The **newest followers** view does not need
+  a full scan, so it's instant at any size.
+- If you see a rate-limit pause, that's normal — let it wait it out.
+- Go easy on celebrity-sized accounts; heavy scraping can trip Instagram's
+  anti-automation checks on your session. Tune the pace in Settings.
+
+## How it works (technical)
+
+- **Manifest V3.** A service worker orchestrates; the actual API calls run in
+  the page context of your open instagram.com tab via
+  `chrome.scripting.executeScript({ world: 'MAIN' })`, so they're genuine
+  first-party requests carrying your session cookies. A direct service-worker
+  fetch is the fallback.
+- Resolves usernames with `web_profile_info`, enumerates
+  `friendships/{id}/followers` and `.../following` with cursor pagination.
+- Normalizes each user to a compact `{id, username, name, verified, private}`
+  record and stores snapshots plus a bounded change history per account.
+
+## Disclaimer
+
+This uses Instagram's internal (undocumented) endpoints via your own session,
+which is against Instagram's Terms of Service, the same as every "who
+unfollowed me" tool. It's a personal analytics utility; use it on your own
+account at your own discretion. Instagram can change these endpoints at any
+time.

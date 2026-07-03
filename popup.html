@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="stylesheet" href="popup.css" />
+  <title>Follower Radar</title>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <img src="icons/icon48.png" alt="" class="brand-logo" />
+      <div class="brand-text">
+        <span class="brand-name">Follower Radar</span>
+        <span class="brand-sub" id="sessionStatus">checking session…</span>
+      </div>
+    </div>
+    <button class="icon-btn" id="settingsBtn" title="Settings" aria-label="Settings">⚙</button>
+  </header>
+
+  <!-- SEARCH BAR -->
+  <div class="searchbar">
+    <span class="at">@</span>
+    <input id="usernameInput" type="text" placeholder="instagram username" autocomplete="off" spellcheck="false" />
+    <button id="analyzeBtn" class="primary">Search</button>
+  </div>
+  <div class="hint" id="searchHint">Search your own username to start tracking unfollowers.</div>
+
+  <!-- PROGRESS -->
+  <div class="progress-wrap hidden" id="progressWrap">
+    <div class="progress-label" id="progressLabel">Working…</div>
+    <div class="progress-bar"><div class="progress-fill" id="progressFill"></div></div>
+    <div class="progress-detail" id="progressDetail"></div>
+    <button class="link-btn danger" id="cancelBtn">Cancel</button>
+  </div>
+
+  <!-- MAIN VIEWS -->
+  <main id="views">
+
+    <!-- HOME: tracked accounts -->
+    <section class="view" id="homeView">
+      <div class="section-head">
+        <h2>Tracked accounts</h2>
+        <span class="count-pill" id="trackedCount">0</span>
+      </div>
+      <div id="trackedList" class="tracked-list"></div>
+      <div class="empty" id="trackedEmpty">
+        No tracked accounts yet.<br />
+        Search an account above, then press <b>Add to Tracked</b> to start
+        detecting unfollowers on every sync.
+      </div>
+    </section>
+
+    <!-- RESULTS: fresh analysis of a searched account -->
+    <section class="view hidden" id="resultsView">
+      <button class="back" id="resultsBack">‹ Back</button>
+      <div class="profile-card" id="profileCard"></div>
+
+      <div class="tabs" id="resultTabs">
+        <button class="tab active" data-tab="nonfollowers">Not following back <span class="tab-count" id="cntNon"></span></button>
+        <button class="tab" data-tab="fans">Fans <span class="tab-count" id="cntFans"></span></button>
+        <button class="tab" data-tab="recent">Recent <span class="tab-count" id="cntRecent"></span></button>
+        <button class="tab" data-tab="mutuals">Mutuals <span class="tab-count" id="cntMutual"></span></button>
+      </div>
+
+      <div class="list-toolbar">
+        <input id="filterInput" class="filter" type="text" placeholder="filter…" />
+        <span class="list-note" id="listNote"></span>
+      </div>
+      <div id="resultList" class="user-list"></div>
+    </section>
+
+    <!-- DETAIL: a tracked account's changes over time -->
+    <section class="view hidden" id="detailView">
+      <button class="back" id="detailBack">‹ Back</button>
+      <div class="profile-card" id="detailProfile"></div>
+      <div class="detail-actions">
+        <button class="primary" id="syncBtn">Sync now</button>
+        <button class="ghost danger" id="untrackBtn">Untrack</button>
+      </div>
+      <div class="stat-grid" id="detailStats"></div>
+
+      <div class="tabs" id="detailTabs">
+        <button class="tab active" data-tab="changes">Changes</button>
+        <button class="tab" data-tab="chrono">Newest followers</button>
+        <button class="tab" data-tab="dnon">Not following back <span class="tab-count" id="dCntNon"></span></button>
+      </div>
+      <div class="list-toolbar">
+        <input id="detailFilter" class="filter" type="text" placeholder="filter…" />
+        <span class="list-note" id="detailNote"></span>
+      </div>
+      <div id="detailList" class="user-list"></div>
+    </section>
+
+    <!-- SETTINGS -->
+    <section class="view hidden" id="settingsView">
+      <button class="back" id="settingsBack">‹ Back</button>
+      <h2>Settings</h2>
+      <label class="setting">
+        <span>Delay between pages (ms)</span>
+        <input id="setDelay" type="number" min="300" max="8000" step="100" />
+      </label>
+      <p class="setting-note">Higher is slower but safer against Instagram rate limits. 1200–2500 recommended.</p>
+      <label class="setting">
+        <span>Accounts per request</span>
+        <input id="setPageSize" type="number" min="10" max="100" step="10" />
+      </label>
+      <p class="setting-note">Instagram caps this around 50–100. Lower looks more human.</p>
+      <div class="setting-row">
+        <button class="ghost" id="saveSettings">Save</button>
+        <span id="settingsSaved" class="saved-note"></span>
+      </div>
+      <hr />
+      <div class="storage-info" id="storageInfo"></div>
+      <button class="link-btn danger" id="wipeBtn">Erase all extension data</button>
+      <p class="fineprint">
+        Everything this extension stores lives only in this browser
+        (chrome.storage.local). Nothing is uploaded anywhere. It reads
+        Instagram using your own logged-in session. No passwords are seen or
+        stored. Heavy use on very large accounts can trip Instagram's
+        anti-automation checks, so go slow on celebrity-sized accounts.
+      </p>
+    </section>
+
+  </main>
+
+  <!-- TOAST -->
+  <div id="toast" class="toast hidden"></div>
+
+  <script src="popup.js"></script>
+</body>
+</html>
