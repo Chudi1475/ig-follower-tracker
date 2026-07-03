@@ -445,9 +445,15 @@ async function runJob(msg, port, ctx) {
   if (msg.action === 'analyze') {
     const profile = await lookupProfile(msg.username);
     if (!profile.canFetch) throw errWith('PRIVATE', 'This is a private account you do not follow, so its lists are hidden.');
-    const { followers, following, complete } = await fullCrawl(profile, port, ctx, settings);
-    const sets = computeSets(followers, following);
-    return { kind: 'analyze', profile, followers, following, complete, ...sets };
+    const cr = await fullCrawl(profile, port, ctx, settings);
+    const sets = computeSets(cr.followers, cr.following);
+    return {
+      kind: 'analyze', profile,
+      followers: cr.followers, following: cr.following,
+      complete: cr.complete, followersComplete: cr.followersComplete, followingComplete: cr.followingComplete,
+      got: { followers: cr.followers.length, following: cr.following.length },
+      ...sets,
+    };
   }
 
   if (msg.action === 'track') {

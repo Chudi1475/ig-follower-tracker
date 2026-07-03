@@ -258,8 +258,10 @@ async function runFullScan() {
     R.fullScanned = true;
     R.recentComplete = data.complete;
     R.recentFollowingComplete = data.complete;
+    R.followersComplete = data.followersComplete;
+    R.followingComplete = data.followingComplete;
+    R.got = data.got;
     stopProgress();
-    if (!data.complete) toast('Instagram cut the crawl short (rate limit). Results are partial.', 'err');
     renderResults();
   } catch (e) {
     stopProgress();
@@ -313,6 +315,30 @@ function renderResults() {
     box.appendChild(btn);
     list.appendChild(box);
     note.textContent = '';
+    return;
+  }
+
+  // These three are set-math over BOTH lists, so they are only trustworthy when
+  // both crawls fully completed. A short followers crawl would flag real mutuals
+  // as "not following back" — refuse to show a wrong list.
+  if (!R.followersComplete || !R.followingComplete) {
+    list.innerHTML = '';
+    note.textContent = '';
+    const box = document.createElement('div');
+    box.className = 'empty';
+    const got = R.got || {};
+    box.innerHTML = 'This list needs a <b>complete</b> read of both lists, but Instagram ' +
+      'returned only part of them' +
+      (R.profile.followerCount != null
+        ? ' (' + (got.followers || 0).toLocaleString() + ' of ~' + fmtCount(R.profile.followerCount) + ' followers)'
+        : '') +
+      '.<br>Showing it now would wrongly flag people who do follow you back. ' +
+      'Raise the delay in Settings and run the scan again.';
+    const btn = document.createElement('button');
+    btn.className = 'primary'; btn.style.marginTop = '10px'; btn.textContent = 'Re-run full scan';
+    btn.onclick = runFullScan;
+    box.appendChild(btn);
+    list.appendChild(box);
     return;
   }
 
