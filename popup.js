@@ -448,7 +448,8 @@ function renderDetail() {
       // a "maybe blocked" account is a subset of lostFollowers — don't also list it as a plain unfollow
       evt.lostFollowers.forEach((u) => { if (!blockIds.has(u.i)) rows.push([u, { tag: 'unfollowed you', tagClass: 'loss' }]); });
       evt.gainedFollowers.forEach((u) => rows.push([u, { tag: 'new follower', tagClass: 'gain' }]));
-      evt.iUnfollowed.forEach((u) => rows.push([u, { tag: 'you unfollowed', tagClass: 'loss' }]));
+      // ...and it is also always in iUnfollowed (it left your following list too)
+      evt.iUnfollowed.forEach((u) => { if (!blockIds.has(u.i)) rows.push([u, { tag: 'you unfollowed', tagClass: 'loss' }]); });
       evt.iFollowed.forEach((u) => rows.push([u, { tag: 'you followed', tagClass: 'new' }]));
       const filtered = rows.filter(([u]) => !term || (u.u && u.u.toLowerCase().includes(term.toLowerCase())) || (u.n && u.n.toLowerCase().includes(term.toLowerCase())));
       if (!filtered.length && rows.length) { const e = document.createElement('div'); e.className = 'ufull'; e.style.padding = '4px 8px'; e.textContent = 'no matches in this sync'; list.appendChild(e); }
