@@ -268,7 +268,10 @@ async function scanFollowers() {
       R.mutuals = (R.following || []).filter((x) => fSet.has(x.i));
     }
     stopProgress();
-    if (!data.followersComplete) toast('Instagram returned only part of the followers list — Followers/Fans are partial.', 'err');
+    if (!data.followersComplete) {
+      toast('Instagram returned only part of the followers list. Followers/Fans' +
+        (R.method === 'need_followers' ? '/Not following back/Mutuals' : '') + ' are partial.', 'err');
+    }
     renderResults();
   } catch (e) {
     stopProgress();
@@ -321,11 +324,14 @@ function renderResults() {
       followersPrompt(list, note, "This isn't your account, so I need to read its full followers list to work out who follows back.");
       return;
     }
+    // For accounts that aren't yours these come from a set-diff against the
+    // followers read; if that read was cut short, people it missed show up here.
+    const partial = R.method === 'need_followers' && R.followersComplete === false;
     if (R.tab === 'nonfollowers') {
-      note.textContent = "you follow them, they don't follow back";
+      note.textContent = (partial ? 'partial, some may follow back · ' : '') + "you follow them, they don't follow back";
       renderList(list, applyFilter(R.nonFollowers, term), () => ({}), 'Everyone here follows back. 🎉');
     } else {
-      note.textContent = 'you both follow each other';
+      note.textContent = (partial ? 'partial · ' : '') + 'you both follow each other';
       renderList(list, applyFilter(R.mutuals, term), () => ({}), 'No mutuals.');
     }
     return;
