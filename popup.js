@@ -25,7 +25,7 @@ function timeAgo(ts) {
   const d = Math.floor(h / 24); if (d < 7) return d + 'd ago';
   const w = Math.floor(d / 7); if (w < 5) return w + 'w ago';
   const mo = Math.floor(d / 30); if (mo < 12) return mo + 'mo ago';
-  return Math.floor(d / 365) + 'y ago';
+  return Math.max(1, Math.floor(d / 365)) + 'y ago'; // 360-364 days: mo is 12 but d/365 floors to 0
 }
 function fmtDate(ts) {
   if (!ts) return '';
